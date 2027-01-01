@@ -1,5 +1,0 @@
-ipo_name,company_name,issue_price,gmp,actual_listing_price,listing_date,subscription_times,data_status,source_url,notes
-Bajaj Housing Finance IPO,Bajaj Housing Finance Ltd,70,72,150,2024-09-16,67.43,REAL,https://gmpwala.in/ipo/bajaj-housing-finance,"NSE price. GMP unofficial; other sites report 73"
-Hyundai Motor India IPO,Hyundai Motor India Ltd,1960,48,1934,2024-10-22,2.37,REAL,https://www.business-standard.com/markets/news/hyundai-motor-india-shares-make-poor-start-on-bourses-list-at-1-discount-124102200237_1.html,"NSE price. GMP unofficial; another report says 67"
-Swiggy IPO,Swiggy Ltd,390,1,420,2024-11-13,3.59,REAL,https://www.business-standard.com/markets/news/swiggy-ipo-listing-prediction-analysts-raise-caution-ahead-of-market-debut-124111200576_1.html,"NSE price. GMP from day before listing (same site)"
-Demo IPO,Demo Company (not real),100,20,110,2024-01-15,5,SYNTHETIC,,"Made-up practice record"
