@@ -1,0 +1,41 @@
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Testing & tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Jupyter & temporary files
+.ipynb_checkpoints/
+*.tmp
+*.temp
+*.log
+*.swp
+*.swo
+*~
+
+# Environment variables & secrets (never commit!)
+.env
+.env.*
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
