@@ -1,8 +1,12 @@
 # Virtual environments
 .venv/
+.venv_repair/
 venv/
 env/
 ENV/
+
+# Local backup archives (keep primary data CSVs committed for cloud deploy)
+data/backups/
 
 # Python bytecode & caches
 __pycache__/

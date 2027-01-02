@@ -81,7 +81,7 @@ This project deliberately refuses to label records `VERIFIED` without primary ex
 2. **Bull-Market Regime Concentration:**
    All 46 `REAL` IPOs listed between **29 November 2023 and 30 December 2024**, a predominantly strong Indian primary-market cycle (**35 positive**, **2 flat**, **9 discount**). Error magnitude and downside hit rate may differ sharply in bear or high-volatility regimes.
 3. **Zero vs. Positive Directional Edge Case:**
-   `compute_kpis()` classifies returns into three sign buckets (`> 0`, `< 0`, `= 0`). A tiny positive GMP (e.g., +₹1 or +₹3) paired with a flat listing (`0%`, as in *Ola Electric*) counts as a directional **Miss**. Similarly, *Suraksha Diagnostic* (`GMP = 0`, actual `−0.91%`) and *Carraro India* (`GMP = 0`, actual `−7.53%`) count as **Misses**.
+   `compute_kpis()` classifies returns into three sign buckets (`> 0`, `< 0`, `= 0`). A tiny positive GMP (e.g., +₹1 or +₹3) paired with a flat listing (`0%`, as in *Ola Electric*) counts as a directional **Miss**. Similarly, *Suraksha Diagnostic* (`GMP = 0`, actual `−0.68%` post-audit at NSE open ₹438.00; pre-audit note previously said `−0.91%` at ₹437.00) and *Carraro India* (`GMP = 0`, actual `−7.53%`) count as **Misses**.
 4. **Mainboard Only (No SME IPOs):**
    SME IPOs exhibit different lot sizes, liquidity, and circuit rules and are intentionally excluded from this dataset.
 5. **Known Validator Edge Cases in `src/calculations.py`:**
