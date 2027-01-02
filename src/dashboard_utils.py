@@ -417,3 +417,346 @@ def build_comparison_table(df: pd.DataFrame) -> pd.DataFrame:
             "Direction": work["direction_status"],
         }
     )
+
+
+# ── Phase 2: Master Lifecycle Directory, IST Status & Null-Safe Helpers ────────
+
+DASHBOARD_SECTIONS: tuple[str, ...] = (
+    "All IPOs (2020+)",
+    "Mainboard IPOs",
+    "SME IPOs",
+    "Open IPOs",
+    "Upcoming IPOs",
+    "IPO Pipeline / DRHP",
+    "Historical IPOs",
+    "Postponed / Withdrawn",
+)
+
+UPCOMING_SECTION_STATUSES: set[str] = {
+    "Confirmed Upcoming",
+    "Expected / Watchlist",
+    "Upcoming",
+    "Unverified",
+}
+
+PIPELINE_SECTION_STATUSES: set[str] = {
+    "DRHP Filed",
+    "SEBI Observations Received",
+    "RHP Filed",
+    "SEBI observations received",
+    "DRHP filed, awaiting SEBI observations",
+    "Awaiting exchange approval",
+}
+
+HISTORICAL_SECTION_STATUSES: set[str] = {
+    "Listed",
+    "Closed awaiting listing",
+}
+
+WITHDRAWN_SECTION_STATUSES: set[str] = {
+    "Postponed / Withdrawn",
+    "Withdrawn",
+    "Cancelled",
+    "Lapsed",
+    "Rejected",
+}
+
+DATE_NOT_ANNOUNCED = "Date not announced"
+GMP_NOT_AVAILABLE = "Not Available"
+
+
+def format_gmp_display(
+    gmp: object,
+    gmp_status: object = None,
+    *,
+    is_synthetic: bool = False,
+) -> str:
+    """Format unofficial GMP cleanly; returns 'Not Available' when missing."""
+    from src.schema import is_blank
+
+    status_up = str(gmp_status or "").strip().upper()
+    if is_blank(gmp) or status_up == "UNAVAILABLE":
+        return GMP_NOT_AVAILABLE
+    try:
+        val = float(gmp)
+    except (TypeError, ValueError):
+        return GMP_NOT_AVAILABLE
+    if not np.isfinite(val):
+        return GMP_NOT_AVAILABLE
+    if is_synthetic or status_up == "SYNTHETIC":
+        return f"₹{val:,.2f} [DEMO]"
+    return f"₹{val:,.2f} (unofficial)"
+
+
+def format_year_label(issue_year: object, listing_year: object = None) -> str:
+    """Return year string or 'Date not announced' when dates are unknown."""
+    from src.schema import is_blank
+
+    for candidate in (issue_year, listing_year):
+        if not is_blank(candidate):
+            try:
+                return str(int(float(candidate)))
+            except (TypeError, ValueError):
+                continue
+    return DATE_NOT_ANNOUNCED
+
+
+def compute_ist_status_column(df: pd.DataFrame, now_ist=None) -> pd.Series:
+    """Compute effective IST status for every row without mutating source files."""
+    from src.schema import compute_ist_status
+
+    if df.empty:
+        return pd.Series([], index=df.index, dtype="object")
+    return pd.Series(
+        [
+            compute_ist_status(
+                row.get("opening_date"),
+                row.get("closing_date"),
+                row.get("listing_date"),
+                current_status=row.get("status"),
+                now_ist=now_ist,
+            )
+            for _, row in df.iterrows()
+        ],
+        index=df.index,
+        dtype="object",
+    )
+
+
+def enrich_master_for_display(df: pd.DataFrame, now_ist=None) -> pd.DataFrame:
+    """Add display-only columns (IST status, year label, GMP text) to master df."""
+    out = df.copy()
+    if out.empty:
+        out["effective_status"] = pd.Series([], dtype="object")
+        out["year_label"] = pd.Series([], dtype="object")
+        out["gmp_display"] = pd.Series([], dtype="object")
+        return out
+
+    out["effective_status"] = compute_ist_status_column(out, now_ist=now_ist)
+    out["year_label"] = [
+        format_year_label(iy, ly)
+        for iy, ly in zip(out["issue_year"], out["listing_year"])
+    ]
+    out["gmp_display"] = [
+        format_gmp_display(g, gs, is_synthetic=bool(syn))
+        for g, gs, syn in zip(out["gmp"], out["gmp_status"], out["is_synthetic"])
+    ]
+    return out
+
+
+def apply_scope_filter(df: pd.DataFrame, scope: str) -> pd.DataFrame:
+    """Apply Data Integrity Scope filter ('All', 'REAL only', 'SYNTHETIC only')."""
+    if df.empty:
+        return df.copy()
+    if scope == "REAL IPOs Only":
+        return df[df["data_status"] == "REAL"].copy()
+    if scope == "SYNTHETIC Demo Only":
+        return df[df["data_status"] == "SYNTHETIC"].copy()
+    return df.copy()
+
+
+def get_year_options(df: pd.DataFrame) -> list[str]:
+    """Return sorted year filter choices (newest first) plus 'Date not announced'."""
+    if df.empty:
+        return []
+    work = df if "year_label" in df.columns else enrich_master_for_display(df)
+    numeric_years = sorted(
+        {y for y in work["year_label"].astype(str) if y.isdigit()},
+        reverse=True,
+    )
+    if (work["year_label"] == DATE_NOT_ANNOUNCED).any():
+        numeric_years.append(DATE_NOT_ANNOUNCED)
+    return numeric_years
+
+
+def get_exchange_options(df: pd.DataFrame) -> list[str]:
+    """Return distinct exchanges present in the master DataFrame."""
+    if df.empty:
+        return []
+    ex_set: set[str] = set()
+    for val in df["exchanges"].fillna(""):
+        for part in str(val).split(";"):
+            clean = part.strip().upper()
+            if clean:
+                ex_set.add(clean)
+    return sorted(ex_set)
+
+
+def filter_master_directory(
+    df: pd.DataFrame,
+    *,
+    section: str = "All IPOs (2020+)",
+    scope: str = "All (REAL + SYNTHETIC)",
+    years: list[str] | None = None,
+    categories: list[str] | None = None,
+    exchanges: list[str] | None = None,
+    statuses: list[str] | None = None,
+    now_ist=None,
+) -> pd.DataFrame:
+    """Filter master IPO DataFrame by scope, section, year, category, exchange, status.
+
+    Empty/None filter lists mean 'all'. Records without dates appear under
+    ``'Date not announced'`` in the year filter.
+    """
+    work = df.copy() if "effective_status" in df.columns else enrich_master_for_display(df, now_ist=now_ist)
+    work = apply_scope_filter(work, scope)
+    if work.empty:
+        return work
+
+    if section == "All IPOs (2020+)":
+        # Exclude pre-2020 lapsed watchlist filings (e.g., Bajaj Energy 2019) from 2020+ count
+        work = work[~work["notes"].fillna("").str.contains("PRE_2020_LAPSED_FILING", case=False)]
+    elif section == "Mainboard IPOs":
+        work = work[work["category"] == "Mainboard"]
+    elif section == "SME IPOs":
+        work = work[work["category"] == "SME"]
+    elif section == "Open IPOs":
+        work = work[work["effective_status"] == "Open"]
+    elif section == "Upcoming IPOs":
+        work = work[work["effective_status"].isin(UPCOMING_SECTION_STATUSES)]
+    elif section == "IPO Pipeline / DRHP":
+        work = work[work["effective_status"].isin(PIPELINE_SECTION_STATUSES)]
+    elif section == "Historical IPOs":
+        work = work[work["effective_status"].isin(HISTORICAL_SECTION_STATUSES)]
+    elif section == "Postponed / Withdrawn":
+        work = work[work["effective_status"].isin(WITHDRAWN_SECTION_STATUSES)]
+
+    if years:
+        year_set = {str(y) for y in years}
+        work = work[work["year_label"].astype(str).isin(year_set)]
+
+    if categories:
+        cat_set = {str(c) for c in categories}
+        work = work[work["category"].astype(str).isin(cat_set)]
+
+    if exchanges:
+        ex_set = {str(e).strip().upper() for e in exchanges}
+        work = work[
+            work["exchanges"].fillna("").map(
+                lambda s: any(p.strip().upper() in ex_set for p in str(s).split(";") if p.strip())
+            )
+        ]
+
+    if statuses:
+        st_set = {str(s) for s in statuses}
+        work = work[work["effective_status"].astype(str).isin(st_set)]
+
+    # Sort newest listing/opening date first, undated pipeline rows at the end
+    sort_date = work["listing_date"].replace("", pd.NA).fillna(work["opening_date"].replace("", pd.NA))
+    work = work.assign(_sort_dt=pd.to_datetime(sort_date, errors="coerce"))
+    work = work.sort_values(["_sort_dt", "ipo_name"], ascending=[False, True], na_position="last")
+    return work.drop(columns=["_sort_dt"]).reset_index(drop=True)
+
+
+def master_to_gmp_analytics_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Adapt eligible master records to legacy schema and compute GMP metrics via src.calculations.
+
+    Includes ONLY rows with numeric ``issue_price``, ``gmp``, and ``listing_price``
+    plus a valid ``listing_date`` and ``status == 'Listed'`` so unavailable-GMP and
+    pipeline/upcoming issues never pollute historical GMP accuracy math.
+    """
+    from src.calculations import add_calculations
+
+    if df.empty:
+        return pd.DataFrame()
+
+    work = df.copy()
+    status_col = work["effective_status"] if "effective_status" in work.columns else work["status"]
+    issue_num = pd.to_numeric(work["issue_price"], errors="coerce")
+    gmp_num = pd.to_numeric(work["gmp"], errors="coerce")
+    list_num = pd.to_numeric(work["listing_price"], errors="coerce")
+    sub_num = pd.to_numeric(work["subscription_times"], errors="coerce")
+    list_dt = pd.to_datetime(work["listing_date"], format="%Y-%m-%d", errors="coerce")
+
+    eligible = (
+        (status_col.astype(str) == "Listed")
+        & issue_num.notna()
+        & (issue_num > 0)
+        & gmp_num.notna()
+        & list_num.notna()
+        & (list_num > 0)
+        & ((issue_num + gmp_num) > 0)
+        & list_dt.notna()
+    )
+    if not eligible.any():
+        return pd.DataFrame()
+
+    sub = work[eligible].copy()
+    adapted = pd.DataFrame(
+        {
+            "ipo_id": sub["ipo_id"].astype(str),
+            "ipo_name": sub["ipo_name"].astype(str),
+            "company_name": sub["company_name"].astype(str),
+            "issue_price": issue_num[eligible].astype(float),
+            "gmp": gmp_num[eligible].astype(float),
+            "gmp_observation_date": sub["gmp_date"].replace("", "UNAVAILABLE").fillna("UNAVAILABLE"),
+            "gmp_date_precision": sub["gmp_date_precision"].fillna(""),
+            "actual_listing_price": list_num[eligible].astype(float),
+            "listing_date": list_dt[eligible],
+            "subscription_times": sub_num[eligible].astype(float),
+            "data_status": sub["data_status"].astype(str),
+            "audit_tier": sub["audit_tier"].fillna(""),
+            "verification_status": sub["verification_status"].fillna(""),
+            "source_url_type": sub["source_url_type"].fillna(""),
+            "nse_open_check_status": sub["nse_open_check_status"].fillna(""),
+            "gmp_conflict_flag": sub["gmp_conflict_flag"].fillna(""),
+            "gmp_conflict_detail": sub["gmp_conflict_detail"].fillna(""),
+            "source_domain": sub["source_domain"].fillna(""),
+            "source_url": sub["source_url"].fillna(""),
+            "notes": sub["notes"].fillna(""),
+            "category": sub["category"].fillna(""),
+            "exchanges": sub["exchanges"].fillna(""),
+        }
+    )
+    return add_calculations(adapted).reset_index(drop=True)
+
+
+def build_directory_table(df: pd.DataFrame, now_ist=None) -> pd.DataFrame:
+    """Build the full master IPO directory table (including NULL GMP & pipeline)."""
+    work = df if "effective_status" in df.columns else enrich_master_for_display(df, now_ist=now_ist)
+
+    def _status_label(row: pd.Series) -> str:
+        base = str(row["effective_status"])
+        if bool(row.get("is_synthetic", False)) or str(row.get("data_status", "")) == "SYNTHETIC":
+            return f"{base} [DEMO]"
+        return base
+
+    return pd.DataFrame(
+        {
+            "IPO ID": work["ipo_id"].astype(str),
+            "IPO Name": work["ipo_name"].astype(str),
+            "Company": work["company_name"].astype(str),
+            "Year": work["year_label"].astype(str),
+            "Category": work["category"].astype(str),
+            "Exchange(s)": work["exchanges"].replace("", "—").fillna("—"),
+            "Status": [_status_label(r) for _, r in work.iterrows()],
+            "Date Confidence": work["date_confidence"].fillna("unknown").astype(str),
+            "Opening Date": work["opening_date"].replace("", DATE_NOT_ANNOUNCED).fillna(DATE_NOT_ANNOUNCED),
+            "Listing Date": work["listing_date"].replace("", DATE_NOT_ANNOUNCED).fillna(DATE_NOT_ANNOUNCED),
+            "Issue Price (₹)": pd.to_numeric(work["issue_price"], errors="coerce"),
+            "GMP (Unofficial)": work["gmp_display"].astype(str),
+            "Listing Price (₹)": pd.to_numeric(work["listing_price"], errors="coerce"),
+            "Listing Gain (%)": pd.to_numeric(work["listing_gain_pct"], errors="coerce"),
+            "Subscription (×)": pd.to_numeric(work["subscription_times"], errors="coerce"),
+            "Data Status": work["data_status"].astype(str),
+            "Sources": work["source_count"].fillna(0).astype(int),
+            "Last Verified": work["last_verified_date"].replace("", "—").fillna("—"),
+            "Source URL": work["source_url"].fillna("").astype(str),
+        }
+    )
+
+
+def count_sections(df: pd.DataFrame, now_ist=None) -> dict[str, int]:
+    """Compute record counts for each dashboard section."""
+    work = df if "effective_status" in df.columns else enrich_master_for_display(df, now_ist=now_ist)
+    not_pre2020 = ~work["notes"].fillna("").str.contains("PRE_2020_LAPSED_FILING", case=False)
+    return {
+        "All IPOs (2020+)": int(not_pre2020.sum()),
+        "Mainboard IPOs": int((work["category"] == "Mainboard").sum()),
+        "SME IPOs": int((work["category"] == "SME").sum()),
+        "Open IPOs": int((work["effective_status"] == "Open").sum()),
+        "Upcoming IPOs": int(work["effective_status"].isin(UPCOMING_SECTION_STATUSES).sum()),
+        "IPO Pipeline / DRHP": int(work["effective_status"].isin(PIPELINE_SECTION_STATUSES).sum()),
+        "Historical IPOs": int(work["effective_status"].isin(HISTORICAL_SECTION_STATUSES).sum()),
+        "Postponed / Withdrawn": int(work["effective_status"].isin(WITHDRAWN_SECTION_STATUSES).sum()),
+    }
